@@ -31,14 +31,28 @@ func ParseWifiConnected(status, connectivity string) bool {
 	return false
 }
 
-var downstream = regexp.MustCompile(`(?i)\b(wlan[0-9]+|ap[0-9]+|swlan[0-9]+|softap[0-9]+|wifi)\b`)
+var downstream = regexp.MustCompile(`(?i)\b(ap_br_(?:wlan|softap)[0-9]+|wlan[0-9]+|ap[0-9]+|swlan[0-9]+|softap[0-9]+|wifi)\b`)
 var softState = regexp.MustCompile(`(?i)mSoftApState\s*[=:]\s*13\b`)
+
+func indentWidth(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
 
 func ParseHotspotActive(tether, wifi string) bool {
 	section := false
 	requests := false
+	headerIndent := -1
 	for _, line := range strings.Split(tether, "\n") {
 		l := strings.ToLower(strings.TrimSpace(line))
+		if l == "" {
+			continue
+		}
+		indent := indentWidth(line)
+		if (section || requests) && indent <= headerIndent {
+			section = false
+			requests = false
+			headerIndent = -1
+		}
 		if v, ok := strings.CutPrefix(l, "tethered:"); ok {
 			if downstream.MatchString(v) {
 				return true
@@ -48,15 +62,15 @@ func ParseHotspotActive(tether, wifi string) bool {
 		if strings.Contains(l, "mactivetetheringrequests") {
 			requests = true
 			section = false
-		} else if line != "" && len(line) == len(strings.TrimLeft(line, " \t")) {
-			requests = false
-			section = false
+			headerIndent = indent
 		}
 		if requests && strings.Contains(l, "tethering_wifi") {
 			return true
 		}
 		if strings.Contains(l, "current tether state") {
 			section = true
+			requests = false
+			headerIndent = indent
 			continue
 		}
 		if section && (strings.Contains(l, "tetheredstate") || strings.Contains(l, " - tethered -")) && downstream.MatchString(l) {

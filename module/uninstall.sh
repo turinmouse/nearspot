@@ -14,4 +14,4 @@ case "$exe" in
         fi
         ;;
 esac
-rm -rf "$data"
+rm -rf "$data" /data/local/tmp/nearspot

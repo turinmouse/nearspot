@@ -8,6 +8,7 @@ import (
 	"nearspot/internal/config"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,9 +37,74 @@ func withClasspath(env []string, path string) []string {
 	return append(out, "CLASSPATH="+path)
 }
 
+const stagedBridgeDir = "/data/local/tmp/nearspot"
+
+func needsPublicStage(path string) bool {
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		st, err := os.Stat(dir)
+		if err != nil || st.Mode().Perm()&0001 == 0 {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+	}
+}
+
+func stageBridgeTo(src, dir string) (string, error) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	if st, err := os.Lstat(dir); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return "", fmt.Errorf("unsafe bridge stage directory %s", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	if err := os.Chown(dir, os.Getuid(), os.Getgid()); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, "bridge.jar")
+	if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, data) {
+		if st, se := os.Lstat(dst); se == nil && st.Mode().IsRegular() && st.Mode().Perm() == 0444 {
+			return dst, nil
+		}
+	}
+	tmp := dst + ".tmp"
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.WriteFile(tmp, data, 0444); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(tmp, 0444); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return dst, nil
+}
+
 func invoke(ctx context.Context, path string, u candidate, args ...string) ([]byte, int, error) {
+	classpath := path
+	if u.uid != os.Getuid() && needsPublicStage(path) {
+		staged, err := stageBridgeTo(path, stagedBridgeDir)
+		if err != nil {
+			return nil, -1, fmt.Errorf("stage bridge: %w", err)
+		}
+		classpath = staged
+	}
 	cmd := exec.CommandContext(ctx, "/system/bin/app_process", append([]string{"/system/bin", "com.nearspot.Bridge"}, args...)...)
-	cmd.Env = withClasspath(os.Environ(), path)
+	cmd.Env = withClasspath(os.Environ(), classpath)
 	setUID(cmd, u.uid)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -28,6 +28,22 @@ public final class Bridge {
         fail(e instanceof SecurityException ? 3 : 1, e);
     }
 
+    private static void initMainline(Class<?> thread) {
+        try {
+            thread.getDeclaredMethod("initializeMainlineModules").invoke(null);
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> init = Class.forName("android.bluetooth.BluetoothFrameworkInitializer");
+            Object existing = init.getMethod("getBluetoothServiceManager").invoke(null);
+            if (existing == null) {
+                Class<?> mgr = Class.forName("android.os.BluetoothServiceManager");
+                java.lang.reflect.Constructor<?> ctor = mgr.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                init.getMethod("setBluetoothServiceManager", mgr).invoke(null, ctor.newInstance());
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static Context context(String pkg) throws Exception {
         try {
             Class<?> vm = Class.forName("dalvik.system.VMRuntime");
@@ -36,6 +52,7 @@ public final class Bridge {
                 .invoke(runtime, (Object) new String[]{"L"});
         } catch (ReflectiveOperationException ignored) {}
         Class<?> thread = Class.forName("android.app.ActivityThread");
+        initMainline(thread);
         Object instance = thread.getMethod("systemMain").invoke(null);
         Context base = (Context)thread.getMethod("getSystemContext").invoke(instance);
         if (pkg.isEmpty() || pkg.equals("android")) return base;

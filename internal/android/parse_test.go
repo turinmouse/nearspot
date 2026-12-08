@@ -1,6 +1,8 @@
 package android
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,7 @@ func TestEnvironment(t *testing.T) {
 	if !ParseWifiConnected("Wifi is connected to \"home\"", "") || !ParseWifiConnected("", "NetworkAgentInfo CONNECTED/CONNECTED Transports: WIFI") || !ParseWifiConnected("", "NetworkAgentInfo CONNECTED/CONNECTED Transports: CELLULAR|WIFI") {
 		t.Fatal("wifi")
 	}
-	for _, v := range []string{"wlan1", "ap0", "swlan0", "softap0", "wlan2", "wifi", "rndis0", "bt-pan", ""} {
+	for _, v := range []string{"wlan1", "ap0", "swlan0", "softap0", "ap_br_wlan0", "ap_br_softap0", "wlan2", "wifi", "rndis0", "bt-pan", ""} {
 		if ParseHotspotActive("Tethered: ["+v+"]", "") != (v != "" && v != "rndis0" && v != "bt-pan") {
 			t.Fatal(v)
 		}
@@ -40,10 +42,55 @@ func TestTetheringSections(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	for _, s := range []string{"Current tether state:\n  wlan1 - AvailableState", "mActiveTetheringRequests:\n  type=TETHERING_USB\nHistory:\n  TETHERING_WIFI"} {
+	for _, s := range []string{
+		"Current tether state:\n  wlan1 - AvailableState",
+		"mActiveTetheringRequests:\n  type=TETHERING_USB\nHistory:\n  TETHERING_WIFI",
+		"Tethering:\n  mActiveTetheringRequests:\n    type=TETHERING_USB\n  Entitlement:\n    Type: TETHERING_WIFI, Value: empty",
+	} {
 		if ParseHotspotActive(s, "") {
 			t.Fatal(s)
 		}
+	}
+}
+
+func TestStageBridge(t *testing.T) {
+	root := t.TempDir()
+	priv := filepath.Join(root, "priv")
+	if err := os.Mkdir(priv, 0700); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(priv, "bridge.jar")
+	if err := os.WriteFile(src, []byte("dex-v1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !needsPublicStage(src) {
+		t.Fatal("expected 0700 parent to require staging")
+	}
+	stageDir := filepath.Join(root, "stage")
+	dst, err := stageBridgeTo(src, stageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(dst)
+	if err != nil || st.Mode().Perm() != 0444 {
+		t.Fatal(st, err)
+	}
+	if err := os.WriteFile(src, []byte("dex-v2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageBridgeTo(src, stageDir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "dex-v2" {
+		t.Fatal(string(got), err)
+	}
+	linkDir := filepath.Join(root, "link")
+	if err := os.Symlink(stageDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageBridgeTo(src, linkDir); err == nil {
+		t.Fatal("expected symlink directory rejection")
 	}
 }
 
