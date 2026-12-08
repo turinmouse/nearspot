@@ -1,0 +1,24 @@
+[tools]
+go = "1.27.4"
+java = "temurin-17"
+shellcheck = "0.10.0"
+
+[tasks.test]
+description = "Run Go unit tests with race detector"
+run = "go test -race -count=1 ./..."
+
+[tasks."build:daemon"]
+description = "Cross-compile static Linux arm64 nearspotd binary"
+run = "mkdir -p build && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o build/nearspotd-arm64 ./cmd/nearspotd"
+
+[tasks."build:bridge"]
+description = "Compile Android app_process bridge.jar with classes.dex"
+run = "./scripts/build-bridge.sh"
+
+[tasks.lint]
+description = "Check Go formatting, vet, and shell scripts"
+run = "test -z \"$(gofmt -l .)\" && go vet ./... && if command -v shellcheck >/dev/null 2>&1; then shellcheck -s sh module/*.sh scripts/*.sh; else echo 'shellcheck missing, run mise install'; fi"
+
+[tasks.package]
+description = "Build artifacts and package flashable KernelSU module zip"
+run = "./scripts/package.sh"
