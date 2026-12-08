@@ -1,0 +1,24 @@
+name: build
+on: [push, pull_request]
+jobs:
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./...
+      - run: shellcheck -s sh module/*.sh scripts/*.sh
+      - run: ./scripts/build-bridge.sh --fetch-r8
+      - run: ./scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nearspot
+          path: dist/nearspot-*.zip

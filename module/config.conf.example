@@ -1,0 +1,17 @@
+irks=
+identity_macs=
+continuity_types=
+rssi_threshold=-65
+confirm_hits=2
+scan_duration_seconds=4
+backoff_seconds=5,5,10,15,30,60,120,300
+wifi_disconnect_grace_seconds=2
+trigger_cooldown_seconds=60
+hotspot_off_cooldown_seconds=120
+idle_poll_seconds=30
+scanner_uid=auto
+hotspot_command=
+data_dir=/data/adb/nearspot
+bridge_path=/data/adb/modules/nearspot/bridge.jar
+max_log_bytes=524288
+debug=false

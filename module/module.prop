@@ -1,0 +1,6 @@
+id=nearspot
+name=NearSpot
+version=v0.1.0
+versionCode=100
+author=tristan
+description=Start Wi-Fi tethering when a configured iPhone is nearby and Android is disconnected from Wi-Fi.
