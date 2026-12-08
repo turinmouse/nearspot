@@ -38,7 +38,7 @@ func indentWidth(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " \t"))
 }
 
-func ParseHotspotActive(tether, wifi string) bool {
+func parseTether(tether string) (active, recognized bool) {
 	section := false
 	requests := false
 	headerIndent := -1
@@ -54,28 +54,38 @@ func ParseHotspotActive(tether, wifi string) bool {
 			headerIndent = -1
 		}
 		if v, ok := strings.CutPrefix(l, "tethered:"); ok {
+			recognized = true
 			if downstream.MatchString(v) {
-				return true
+				return true, true
 			}
 			continue
 		}
 		if strings.Contains(l, "mactivetetheringrequests") {
+			recognized = true
 			requests = true
 			section = false
 			headerIndent = indent
 		}
 		if requests && strings.Contains(l, "tethering_wifi") {
-			return true
+			return true, true
 		}
-		if strings.Contains(l, "current tether state") {
+		if l == "tether state:" || strings.Contains(l, "current tether state") {
+			recognized = true
 			section = true
 			requests = false
 			headerIndent = indent
 			continue
 		}
 		if section && (strings.Contains(l, "tetheredstate") || strings.Contains(l, " - tethered -")) && downstream.MatchString(l) {
-			return true
+			return true, true
 		}
+	}
+	return false, recognized
+}
+
+func ParseHotspotActive(tether, wifi string) bool {
+	if active, _ := parseTether(tether); active {
+		return true
 	}
 	if softState.MatchString(wifi) {
 		return true
@@ -83,6 +93,26 @@ func ParseHotspotActive(tether, wifi string) bool {
 	for _, r := range strings.Split(wifi, "SoftApManager")[1:] {
 		r, _, _ = strings.Cut(r, "\n\n")
 		if strings.Contains(r, "curState=StartedState") {
+			return true
+		}
+	}
+	return false
+}
+
+func ignoredNetlinkInterface(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	if n == "lo" || n == "bt-pan" {
+		return true
+	}
+	for _, prefix := range []string{
+		"rmnet", "r_rmnet", "ccmni", "wwan", "seth_lte", "clat", "v4-",
+		"tun", "wg", "dummy", "ifb", "gre", "sit", "ip_vti", "ip6",
+		"p2p", "wifi-aware", "miw_oem",
+	} {
+		if strings.HasPrefix(n, prefix) {
 			return true
 		}
 	}
@@ -102,7 +132,7 @@ func ParseBluetoothEnabled(setting, dump string) bool {
 	s := strings.TrimSpace(setting)
 	return s == "1" || s == "2"
 }
-func ParseBridgeScanOutput(r io.Reader, now time.Time) ([]appleble.Advertisement, int, error) {
+func ParseBridgeScanOutput(r io.Reader, now time.Time, enough func([]appleble.Advertisement) bool) ([]appleble.Advertisement, int, error) {
 	s := bufio.NewScanner(r)
 	var ads []appleble.Advertisement
 	done := -1
@@ -123,6 +153,9 @@ func ParseBridgeScanOutput(r io.Reader, now time.Time) ([]appleble.Advertisement
 		b, he := hex.DecodeString(p[3])
 		if e == nil && re == nil && he == nil && len(b) > 0 {
 			ads = append(ads, appleble.Advertisement{Address: a, RSSI: int(v), ManufacturerData: b, ObservedAt: now})
+			if enough != nil && enough(ads) {
+				return ads, len(ads), nil
+			}
 		}
 	}
 	if e := s.Err(); e != nil {

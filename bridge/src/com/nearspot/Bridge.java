@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class Bridge {
@@ -73,8 +74,9 @@ public final class Bridge {
         }
     }
 
-    private static void scan(Context ctx, long duration) throws Exception {
+    private static void scan(Context ctx, long duration, int mode) throws Exception {
         if (duration <= 0) fail(2, "duration must be positive");
+        if (mode < 0 || mode > 2) fail(2, "invalid scan mode");
         BluetoothManager bm = (BluetoothManager)ctx.getSystemService("bluetooth");
         if (bm == null) fail(4, "Bluetooth service unavailable");
         BluetoothAdapter adapter = bm.getAdapter();
@@ -82,7 +84,7 @@ public final class Bridge {
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) fail(4, "scanner unavailable");
         ScanFilter filter = new ScanFilter.Builder().setManufacturerData(0x004c, new byte[0]).build();
-        ScanSettings.Builder settings = new ScanSettings.Builder().setScanMode(0).setCallbackType(1);
+        ScanSettings.Builder settings = new ScanSettings.Builder().setScanMode(mode).setCallbackType(1);
         optionalBoolean(settings, "setLegacy", false);
         AtomicInteger count = new AtomicInteger();
         ScanCallback cb = new ScanCallback() {
@@ -104,14 +106,25 @@ public final class Bridge {
             public void onScanFailed(int code) { fail(1, "scan failed " + code); }
         };
         scanner.startScan(Collections.singletonList(filter), settings.build(), cb);
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        AtomicBoolean stopped = new AtomicBoolean();
+        Runnable finish = () -> {
+            if (!stopped.compareAndSet(false, true)) return;
             try {
                 scanner.stopScan(cb);
                 System.out.println("DONE\t" + count.get());
                 System.out.flush();
                 System.exit(0);
             } catch (RuntimeException e) { error(e); }
-        }, duration);
+        };
+        Handler main = new Handler(Looper.getMainLooper());
+        main.postDelayed(finish, duration);
+        Thread stopper = new Thread(() -> {
+            try {
+                if (System.in.read() != -1) main.postDelayed(finish, 0);
+            } catch (Throwable ignored) {}
+        });
+        stopper.setDaemon(true);
+        stopper.start();
     }
 
     private static void optionalBoolean(Object obj, String name, boolean value) throws Exception {
@@ -167,8 +180,9 @@ public final class Bridge {
         try {
             if (args.length == 0) fail(2, "missing command");
             Looper.prepareMainLooper();
-            if (args[0].equals("scan") && args.length == 3) {
-                scan(context(args[2]), Long.parseLong(args[1]));
+            if (args[0].equals("scan") && (args.length == 3 || args.length == 4)) {
+                int mode = args.length == 4 ? Integer.parseInt(args[3]) : 2;
+                scan(context(args[2]), Long.parseLong(args[1]), mode);
             } else if ((args[0].equals("tether-start") || args[0].equals("tether-stop")) && args.length <= 2) {
                 Context ctx = context("");
                 long timeout = args.length == 2 ? Long.parseLong(args[1]) : 10000;

@@ -166,7 +166,7 @@ func run(args []string) error {
 		if d <= 0 || d > 30*time.Second {
 			return errors.New("duration must be positive and at most 30s")
 		}
-		ads, e := b.Scan(ctx, c, d)
+		ads, e := b.Scan(ctx, c, d, nil)
 		if e != nil {
 			return e
 		}

@@ -17,7 +17,7 @@ type Inspector interface {
 	Inspect(context.Context) (state.EnvSnapshot, error)
 }
 type Scanner interface {
-	Scan(context.Context, config.Config, time.Duration) ([]appleble.Advertisement, error)
+	Scan(ctx context.Context, c config.Config, d time.Duration, enough func([]appleble.Advertisement) bool) ([]appleble.Advertisement, error)
 }
 type Hotspot interface {
 	StartHotspot(context.Context, config.Config) error
@@ -114,30 +114,54 @@ func (d *Daemon) Run(ctx context.Context, c config.Config) error {
 	if st, e := os.Stat(d.ConfigPath); e == nil {
 		d.mtime = st.ModTime()
 	}
+	var (
+		settle                []time.Duration
+		prevWifi, prevHotspot bool
+		havePrev, woke        bool
+	)
 	for ctx.Err() == nil {
 		d.load(false)
 		env, e := d.inspect(ctx)
 		var a state.Action
 		if e == nil {
+			changed := !havePrev || env.WifiConnected != prevWifi || env.HotspotActive != prevHotspot
+			prevWifi, prevHotspot, havePrev = env.WifiConnected, env.HotspotActive, true
 			a = d.m.Step(env)
+			if changed || a.Kind == state.ActionScan {
+				settle = nil
+			} else if woke {
+				settle = []time.Duration{250 * time.Millisecond, 750 * time.Millisecond}
+			}
 		} else {
 			d.m.LastError = e.Error()
+			settle = nil
 		}
+		woke = false
 		if e = d.save(); e != nil {
 			return e
 		}
 		if a.Kind == state.ActionScan {
 			d.scan(ctx, a.ScanDuration)
+			havePrev = false
 			continue
 		}
 		delay := d.cfg.IdlePollInterval
+		if d.m.Phase == state.PhasePausedBluetoothOff {
+			delay = min(delay, 30*time.Second)
+		}
 		if !a.WaitUntil.IsZero() {
 			delay = max(0, min(delay, a.WaitUntil.Sub(d.Clock.Now())))
+		}
+		if len(settle) > 0 {
+			delay = min(delay, settle[0])
+			settle = settle[1:]
 		}
 		select {
 		case <-ctx.Done():
 		case <-d.Wake.Events():
+			woke = true
 		case force := <-d.Reload:
+			settle = nil
 			d.load(true)
 			if force {
 				d.m.ForceWake(d.Clock.Now())
@@ -156,7 +180,9 @@ func (d *Daemon) scan(ctx context.Context, duration time.Duration) {
 	}
 	done := make(chan result, 1)
 	c := d.cfg
-	go func() { ads, e := d.Scanner.Scan(scanCtx, c, duration); done <- result{ads, e} }()
+	matcher := appleble.NewMatcher(c.IRKs, c.IdentityMACs, c.ContinuityTypes, c.RSSIThreshold, c.ConfirmHits)
+	enough := func(ads []appleble.Advertisement) bool { return matcher.Evaluate(ads).Matched }
+	go func() { ads, e := d.Scanner.Scan(scanCtx, c, duration, enough); done <- result{ads, e} }()
 	var r result
 	canceled := false
 loop:
@@ -184,7 +210,7 @@ loop:
 			break
 		}
 	}
-	v := appleble.NewMatcher(c.IRKs, c.IdentityMACs, c.ContinuityTypes, c.RSSIThreshold, c.ConfirmHits).Evaluate(r.ads)
+	v := matcher.Evaluate(r.ads)
 	if c.Debug {
 		log.Printf("scan frames=%d hits=%d canceled=%t", v.TotalFrames, v.HitCount, canceled)
 	}

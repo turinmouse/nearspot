@@ -71,3 +71,17 @@ func TestTransitions(t *testing.T) {
 	e.BluetoothEnabled = true
 	check(PhaseScanning, ActionScan)
 }
+
+func TestHotspotPausedWithWifiDoesNotEnterHotspotOffCooldown(t *testing.T) {
+	s := time.Second
+	m := New(Policy{s, []time.Duration{s}, 0, 60 * s, 120 * s})
+	now := time.Unix(100, 0)
+	m.Step(EnvSnapshot{Now: now, HasTargets: true, WifiConnected: true, HotspotActive: true, BluetoothEnabled: true})
+	if m.Phase != PhasePausedHotspot {
+		t.Fatal(m.Snapshot)
+	}
+	a := m.Step(EnvSnapshot{Now: now, HasTargets: true, WifiConnected: false, HotspotActive: false, BluetoothEnabled: true})
+	if m.Phase != PhaseScanning || a.Kind != ActionScan {
+		t.Fatal(m.Snapshot, a)
+	}
+}

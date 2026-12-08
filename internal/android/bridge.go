@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"nearspot/internal/appleble"
 	"nearspot/internal/config"
 	"os"
@@ -94,12 +95,12 @@ func stageBridgeTo(src, dir string) (string, error) {
 	return dst, nil
 }
 
-func invoke(ctx context.Context, path string, u candidate, args ...string) ([]byte, int, error) {
+func invoke(ctx context.Context, path string, u candidate, read func(io.Reader) bool, args ...string) (int, error) {
 	classpath := path
 	if u.uid != os.Getuid() && needsPublicStage(path) {
 		staged, err := stageBridgeTo(path, stagedBridgeDir)
 		if err != nil {
-			return nil, -1, fmt.Errorf("stage bridge: %w", err)
+			return -1, fmt.Errorf("stage bridge: %w", err)
 		}
 		classpath = staged
 	}
@@ -108,13 +109,48 @@ func invoke(ctx context.Context, path string, u candidate, args ...string) ([]by
 	setUID(cmd, u.uid)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	b, e := cmd.Output()
-	if e != nil {
-		return nil, cmd.ProcessState.ExitCode(), fmt.Errorf("bridge: %w: %s", e, stderr.String())
+	complete := false
+	var e error
+	if read == nil {
+		e = cmd.Run()
+	} else {
+		var stdin io.WriteCloser
+		var out io.ReadCloser
+		stdin, e = cmd.StdinPipe()
+		if e == nil {
+			out, e = cmd.StdoutPipe()
+		}
+		if e == nil {
+			cmd.Cancel = func() error {
+				_, _ = stdin.Write([]byte("q\n"))
+				_ = stdin.Close()
+				return nil
+			}
+			cmd.WaitDelay = 500 * time.Millisecond
+			if e = cmd.Start(); e == nil {
+				if complete = read(out); complete {
+					_, _ = stdin.Write([]byte("q\n"))
+					_ = stdin.Close()
+					go io.Copy(io.Discard, out)
+					kill := time.AfterFunc(500*time.Millisecond, func() { _ = cmd.Process.Kill() })
+					e = cmd.Wait()
+					kill.Stop()
+				} else {
+					_ = stdin.Close()
+					e = cmd.Wait()
+				}
+			} else {
+				_ = stdin.Close()
+			}
+		}
 	}
-	return b, 0, nil
+	if e != nil && !complete {
+		return cmd.ProcessState.ExitCode(), fmt.Errorf("bridge: %w: %s", e, stderr.String())
+	}
+	return 0, nil
 }
-func (b *BridgeRunner) Scan(ctx context.Context, c config.Config, d time.Duration) ([]appleble.Advertisement, error) {
+
+func (b *BridgeRunner) Scan(ctx context.Context, c config.Config, d time.Duration, enough func([]appleble.Advertisement) bool) ([]appleble.Advertisement, error) {
 	ctx, cancel := context.WithTimeout(ctx, d+5*time.Second)
 	defer cancel()
 	order := []candidate{{1000, "android"}, {2000, "com.android.shell"}, {0, "android"}}
@@ -133,13 +169,17 @@ func (b *BridgeRunner) Scan(ctx context.Context, c config.Config, d time.Duratio
 				_ = exec.CommandContext(ctx, "/system/bin/"+args[0], args[1:]...).Run()
 			}
 		}
-		out, code, e := invoke(ctx, c.BridgePath, u, "scan", strconv.FormatInt(d.Milliseconds(), 10), u.pkg)
+		var ads []appleble.Advertisement
+		var pe error
+		code, e := invoke(ctx, c.BridgePath, u, func(r io.Reader) bool {
+			ads, _, pe = ParseBridgeScanOutput(r, time.Now(), enough)
+			return pe == nil
+		}, "scan", strconv.FormatInt(d.Milliseconds(), 10), u.pkg, "2")
 		if e == nil {
-			ads, _, e := ParseBridgeScanOutput(bytes.NewReader(out), time.Now())
-			if e == nil {
+			if pe == nil {
 				b.cached = &u
 			}
-			return ads, e
+			return ads, pe
 		}
 		last = e
 		if code != ExitSecurity || ctx.Err() != nil {
@@ -152,9 +192,9 @@ func (b *BridgeRunner) Scan(ctx context.Context, c config.Config, d time.Duratio
 func tether(ctx context.Context, c config.Config, action string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, code, e := invoke(ctx, c.BridgePath, candidate{0, "android"}, action, "10000")
+	code, e := invoke(ctx, c.BridgePath, candidate{0, "android"}, nil, action, "10000")
 	if code == ExitSecurity {
-		_, _, e = invoke(ctx, c.BridgePath, candidate{1000, "android"}, action, "10000")
+		_, e = invoke(ctx, c.BridgePath, candidate{1000, "android"}, nil, action, "10000")
 	}
 	return e
 }

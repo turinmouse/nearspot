@@ -6,6 +6,7 @@ import (
 	"nearspot/internal/state"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,24 +19,39 @@ func (System) Inspect(ctx context.Context) (state.EnvSnapshot, error) {
 		b, e := exec.CommandContext(ctx, "/system/bin/"+name, args...).Output()
 		return string(b), e
 	}
-	w, we := run("cmd", "wifi", "status")
-	var conn string
-	if !strings.Contains(strings.ToLower(w), "wifi is connected to") && !strings.Contains(strings.ToLower(w), "wifi is not connected") && !strings.Contains(strings.ToLower(w), "wifi is disabled") {
-		conn, we = run("dumpsys", "connectivity")
-	}
-	t, te := run("dumpsys", "tethering")
-	var ap string
-	if !ParseHotspotActive(t, "") {
-		var ae error
-		ap, ae = run("dumpsys", "wifi")
-		if te != nil {
-			te = ae
+	var (
+		w, conn, t, ap, b, on string
+		we, te, be            error
+		wg                    sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		w, we = run("cmd", "wifi", "status")
+		lw := strings.ToLower(w)
+		if !strings.Contains(lw, "wifi is connected to") && !strings.Contains(lw, "wifi is not connected") && !strings.Contains(lw, "wifi is disabled") {
+			conn, we = run("dumpsys", "connectivity")
 		}
-	}
-	b, be := run("dumpsys", "bluetooth_manager")
-	var on string
-	if !btOn.MatchString(b) && !btOff.MatchString(b) {
-		on, be = run("settings", "get", "global", "bluetooth_on")
-	}
+	}()
+	go func() {
+		defer wg.Done()
+		t, te = run("dumpsys", "tethering")
+		active, recognized := parseTether(t)
+		if !active && (te != nil || !recognized) {
+			var ae error
+			ap, ae = run("dumpsys", "wifi")
+			if te != nil {
+				te = ae
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		b, be = run("dumpsys", "bluetooth_manager")
+		if !btOn.MatchString(b) && !btOff.MatchString(b) {
+			on, be = run("settings", "get", "global", "bluetooth_on")
+		}
+	}()
+	wg.Wait()
 	return state.EnvSnapshot{WifiConnected: ParseWifiConnected(w, conn), HotspotActive: ParseHotspotActive(t, ap), BluetoothEnabled: ParseBluetoothEnabled(on, b)}, errors.Join(we, te, be, ctx.Err())
 }

@@ -93,6 +93,7 @@ func (m *Machine) cool(reason CooldownReason, until time.Time) {
 	m.NextScanAt = until
 }
 func (m *Machine) Step(e EnvSnapshot) Action {
+	wasWifi := m.WifiConnected
 	m.UpdatedAt = e.Now
 	m.WifiConnected = e.WifiConnected
 	m.HotspotActive = e.HotspotActive
@@ -117,11 +118,14 @@ func (m *Machine) Step(e EnvSnapshot) Action {
 	}
 	switch m.Phase {
 	case PhasePausedHotspot:
-		if d := m.policy.HotspotOffCooldown; d > 0 {
+		if wasWifi {
+			m.NextScanAt = e.Now.Add(m.policy.WifiDisconnectGrace)
+		} else if d := m.policy.HotspotOffCooldown; d > 0 {
 			m.cool(CooldownHotspotOff, e.Now.Add(d))
 			return Action{Kind: ActionWait, WaitUntil: m.CooldownUntil}
+		} else {
+			m.NextScanAt = e.Now
 		}
-		m.NextScanAt = e.Now
 	case PhasePausedWifi:
 		m.NextScanAt = e.Now.Add(m.policy.WifiDisconnectGrace)
 	case PhaseCooldown:

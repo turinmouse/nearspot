@@ -4,9 +4,12 @@ package android
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log"
+	"net"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -15,6 +18,47 @@ const (
 	rtmgrpIPv4IfAddr = 0x10
 	rtmgrpIPv6IfAddr = 0x100
 )
+
+func shouldWakeNetlink(pkt []byte) bool {
+	msgs, err := syscall.ParseNetlinkMessage(pkt)
+	if err != nil {
+		return true
+	}
+	for _, m := range msgs {
+		switch m.Header.Type {
+		case syscall.RTM_NEWLINK, syscall.RTM_DELLINK:
+			attrs, err := syscall.ParseNetlinkRouteAttr(&m)
+			if err != nil {
+				return true
+			}
+			found := false
+			for _, a := range attrs {
+				if a.Attr.Type == syscall.IFLA_IFNAME {
+					found = true
+					if !ignoredNetlinkInterface(strings.TrimRight(string(a.Value), "\x00")) {
+						return true
+					}
+					break
+				}
+			}
+			if !found {
+				return true
+			}
+		case syscall.RTM_NEWADDR, syscall.RTM_DELADDR:
+			if len(m.Data) < 8 {
+				return true
+			}
+			idx := int(binary.NativeEndian.Uint32(m.Data[4:8]))
+			ifc, err := net.InterfaceByIndex(idx)
+			if err != nil || !ignoredNetlinkInterface(ifc.Name) {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
 
 func WatchNetwork(ctx context.Context, out chan<- struct{}) {
 	const linkAndAddressGroups = rtmgrpLink | rtmgrpIPv4IfAddr | rtmgrpIPv6IfAddr
@@ -33,7 +77,8 @@ func WatchNetwork(ctx context.Context, out chan<- struct{}) {
 	defer stop()
 	buf := make([]byte, 8192)
 	for ctx.Err() == nil {
-		if _, err := socket.Read(buf); err != nil {
+		n, err := socket.Read(buf)
+		if err != nil {
 			if errors.Is(err, syscall.ENOBUFS) {
 				select {
 				case out <- struct{}{}:
@@ -45,6 +90,9 @@ func WatchNetwork(ctx context.Context, out chan<- struct{}) {
 				log.Print(err)
 			}
 			return
+		}
+		if !shouldWakeNetlink(buf[:n]) {
+			continue
 		}
 		select {
 		case out <- struct{}{}:

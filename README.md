@@ -40,10 +40,10 @@ vi /data/adb/nearspot/config.conf
 | confirm_hits | 2 | 单个窗口所需帧数，1 至 20 |
 | scan_duration_seconds | 4 | 窗口秒数，1 至 30 |
 | backoff_seconds | 5,5,10,15,30,60,120,300 | 扫描间隔，每项 1 至 3600 秒，非递减 |
-| wifi_disconnect_grace_seconds | 2 | 断开 Wi-Fi 后等待 0 至 60 秒 |
+| wifi_disconnect_grace_seconds | 0 | 断开 Wi-Fi 后等待 0 至 60 秒 |
 | trigger_cooldown_seconds | 60 | 开启成功后等待 5 至 3600 秒 |
 | hotspot_off_cooldown_seconds | 120 | 热点关闭后等待 0 至 3600 秒 |
-| idle_poll_seconds | 30 | 空闲环境检查间隔，5 至 600 秒 |
+| idle_poll_seconds | 300 | 空闲环境检查间隔，5 至 600 秒 |
 | scanner_uid | auto | auto 依次尝试 1000、2000、0，也可指定一个 |
 | hotspot_command | 空 | 可选的 root shell 热点启动命令 |
 | data_dir | /data/adb/nearspot | 状态、锁及日志目录，变更后需重启进程 |
@@ -53,7 +53,7 @@ vi /data/adb/nearspot/config.conf
 
 ## 扫描调度
 
-暂停优先级依次为目标为空、热点已开启、Wi-Fi 已连接、蓝牙已关闭。网络事件唤醒检查，检测到条件变化时取消进行中的扫描。恢复蓝牙后立即扫描。Wi-Fi 断开后从第一档重新计时。窗口未命中或发生错误时，按退避表逐档延长等待，达到末档后维持该间隔。开启热点前再次检查环境。启动失败按当前档位冷却，成功后进入触发冷却，观察到热点关闭后进入关闭冷却。
+暂停优先级依次为目标为空、热点已开启、Wi-Fi 已连接、蓝牙已关闭。网络事件唤醒检查，检测到条件变化时取消进行中的扫描。扫描窗口使用低延迟模式并在达到所需帧数后立即停止。恢复蓝牙后立即扫描。Wi-Fi 断开后从第一档重新计时。窗口未命中或发生错误时，按退避表逐档延长等待，达到末档后维持该间隔。开启热点前再次检查环境。启动失败按当前档位冷却，成功后进入触发冷却，观察到热点关闭后进入关闭冷却。
 
 SIGHUP 重读配置。SIGUSR1 另会重置退避并唤醒检查。每轮还会检查配置文件修改时间。解析错误保留上一份有效配置，错误写入 runtime.json。
 

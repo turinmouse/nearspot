@@ -28,7 +28,7 @@ type Config struct {
 
 func Default() Config {
 	s := time.Second
-	return Config{RSSIThreshold: -65, ConfirmHits: 2, ScanDuration: 4 * s, BackoffSchedule: []time.Duration{5 * s, 5 * s, 10 * s, 15 * s, 30 * s, 60 * s, 120 * s, 300 * s}, WifiDisconnectGrace: 2 * s, TriggerCooldown: 60 * s, HotspotOffCooldown: 120 * s, IdlePollInterval: 30 * s, ScannerUID: "auto", DataDir: "/data/adb/nearspot", BridgePath: "/data/adb/modules/nearspot/bridge.jar", MaxLogBytes: 524288}
+	return Config{RSSIThreshold: -65, ConfirmHits: 2, ScanDuration: 4 * s, BackoffSchedule: []time.Duration{5 * s, 5 * s, 10 * s, 15 * s, 30 * s, 60 * s, 120 * s, 300 * s}, WifiDisconnectGrace: 0, TriggerCooldown: 60 * s, HotspotOffCooldown: 120 * s, IdlePollInterval: 300 * s, ScannerUID: "auto", DataDir: "/data/adb/nearspot", BridgePath: "/data/adb/modules/nearspot/bridge.jar", MaxLogBytes: 524288}
 }
 func (c Config) HasTargets() bool { return len(c.IRKs)+len(c.IdentityMACs) > 0 }
 func (c Config) ValidateForRun() error {
