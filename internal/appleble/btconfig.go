@@ -9,11 +9,29 @@ import (
 	"strings"
 )
 
+type KeyStatus string
+
+const (
+	KeyStatusIRK         KeyStatus = "irk"
+	KeyStatusEncrypted   KeyStatus = "encrypted"
+	KeyStatusUnavailable KeyStatus = "unavailable"
+)
+
 type BondedDevice struct {
-	Address, Name     string
-	IRK               [16]byte
-	HasIRK, Encrypted bool
-	RawLEKeyPID       string
+	Address, Name             string
+	IRK                       [16]byte
+	HasIRK, Encrypted, Bonded bool
+	RawLEKeyPID               string
+}
+
+func (d BondedDevice) KeyStatus() KeyStatus {
+	if d.Encrypted {
+		return KeyStatusEncrypted
+	}
+	if d.HasIRK {
+		return KeyStatusIRK
+	}
+	return KeyStatusUnavailable
 }
 
 func ParseBTConfig(r io.Reader) []BondedDevice {
@@ -34,9 +52,16 @@ func ParseBTConfig(r io.Reader) []BondedDevice {
 		if d == nil {
 			continue
 		}
-		k, v, _ := strings.Cut(line, "=")
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
 		v = strings.TrimSpace(v)
-		switch strings.TrimSpace(k) {
+		if v != "" && (k == "LinkKey" || strings.HasPrefix(k, "LE_KEY_")) {
+			d.Bonded = true
+		}
+		switch k {
 		case "Name":
 			d.Name = v
 		case "LE_KEY_PID":

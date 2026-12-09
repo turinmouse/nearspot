@@ -1,5 +1,7 @@
 irks=
 identity_macs=
+auto_hotspot=true
+stop_hotspot_on_wifi=false
 continuity_types=
 rssi_threshold=-65
 confirm_hits=2

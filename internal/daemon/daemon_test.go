@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"nearspot/internal/appleble"
 	"nearspot/internal/config"
 	"nearspot/internal/state"
@@ -32,6 +33,25 @@ func (f scannerFunc) Scan(c context.Context, cfg config.Config, d time.Duration,
 type hotspotFunc func(context.Context, config.Config) error
 
 func (f hotspotFunc) StartHotspot(c context.Context, cfg config.Config) error { return f(c, cfg) }
+func (f hotspotFunc) StopHotspot(context.Context, config.Config) error        { return nil }
+
+type fakeHotspot struct {
+	start func(context.Context, config.Config) error
+	stop  func(context.Context, config.Config) error
+}
+
+func (f fakeHotspot) StartHotspot(c context.Context, cfg config.Config) error {
+	if f.start == nil {
+		return nil
+	}
+	return f.start(c, cfg)
+}
+func (f fakeHotspot) StopHotspot(c context.Context, cfg config.Config) error {
+	if f.stop == nil {
+		return nil
+	}
+	return f.stop(c, cfg)
+}
 func fixture(t *testing.T) (*Daemon, config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -287,5 +307,188 @@ func TestWakeSettlesDelayedEnvChange(t *testing.T) {
 	next(c.IdlePollInterval)
 	if d.m.Phase != state.PhasePausedWifi {
 		t.Fatalf("got phase %s want %s", d.m.Phase, state.PhasePausedWifi)
+	}
+}
+
+func TestStopHotspotOnWifiSettlesWithoutSpamAndRetriesAfterBackoff(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.conf")
+	if err := os.WriteFile(path, []byte("data_dir="+dir+"\nauto_hotspot=false\nstop_hotspot_on_wifi=true\nbackoff_seconds=5,10\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &manualClock{now: time.Unix(100, 0), waits: make(chan timerRequest, 1)}
+	var wifi, hotspot atomic.Bool
+	hotspot.Store(true)
+	var stopCalls atomic.Int32
+	var stopErr atomic.Pointer[error]
+	d := &Daemon{
+		ConfigPath: path,
+		Clock:      clock,
+		Wake:       make(Events, 1),
+		Inspector: inspectorFunc(func(context.Context) (state.EnvSnapshot, error) {
+			return state.EnvSnapshot{WifiConnected: wifi.Load(), HotspotActive: hotspot.Load(), BluetoothEnabled: true}, nil
+		}),
+		Hotspot: fakeHotspot{stop: func(context.Context, config.Config) error {
+			stopCalls.Add(1)
+			if p := stopErr.Load(); p != nil {
+				return *p
+			}
+			return nil
+		}},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, c) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	next := func(want time.Duration) timerRequest {
+		t.Helper()
+		select {
+		case tr := <-clock.waits:
+			if tr.duration != want {
+				t.Fatalf("got wait %s want %s (stopCalls=%d)", tr.duration, want, stopCalls.Load())
+			}
+			return tr
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return timerRequest{}
+		}
+	}
+
+	next(c.IdlePollInterval)
+	if stopCalls.Load() != 0 {
+		t.Fatalf("unexpected stop call before wifi connected: %d", stopCalls.Load())
+	}
+
+	wifi.Store(true)
+	d.Wake.(Events) <- struct{}{}
+	tr := next(250 * time.Millisecond)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("expected 1 stop call, got %d", stopCalls.Load())
+	}
+	clock.now = clock.now.Add(tr.duration)
+	tr.tick <- clock.now
+
+	tr = next(750 * time.Millisecond)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("settle poll spammed StopHotspot: %d", stopCalls.Load())
+	}
+	clock.now = clock.now.Add(tr.duration)
+	tr.tick <- clock.now
+
+	tr = next(4 * time.Second)
+	if stopCalls.Load() != 1 {
+		t.Fatalf("second settle poll spammed StopHotspot: %d", stopCalls.Load())
+	}
+
+	boom := errors.New("softap busy")
+	stopErr.Store(&boom)
+	clock.now = clock.now.Add(tr.duration)
+	tr.tick <- clock.now
+	tr = next(10 * time.Second)
+	if stopCalls.Load() != 2 {
+		t.Fatalf("expected retry after backoff, got %d", stopCalls.Load())
+	}
+
+	var snap state.Snapshot
+	data, err := os.ReadFile(filepath.Join(dir, "runtime.json"))
+	if err != nil || json.Unmarshal(data, &snap) != nil {
+		t.Fatal(string(data), err)
+	}
+	if snap.Phase != state.PhasePausedDisabled || !snap.Inspected || snap.LastError != "softap busy" || snap.LastStopHotspotAt != time.Unix(100, 0) {
+		t.Fatalf("unexpected snapshot: %+v", snap)
+	}
+
+	hotspot.Store(false)
+	d.Wake.(Events) <- struct{}{}
+	next(c.IdlePollInterval)
+	if stopCalls.Load() != 2 {
+		t.Fatalf("unexpected stop call after hotspot stopped: %d", stopCalls.Load())
+	}
+}
+
+func TestDisabledSkipsInspectAndReloadToggles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.conf")
+	writeCfg := func(auto, stop bool) {
+		t.Helper()
+		if _, err := config.UpdateFile(path, config.Patch{AutoHotspot: &auto, StopHotspotOnWifi: &stop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("data_dir="+dir+"\nirks=ec0234a357c8ad05341010a60a397d9b\nauto_hotspot=false\nstop_hotspot_on_wifi=false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &manualClock{now: time.Unix(200, 0), waits: make(chan timerRequest, 1)}
+	reload := make(chan bool, 1)
+	var inspectCalls, stopCalls atomic.Int32
+	d := &Daemon{
+		ConfigPath: path,
+		Clock:      clock,
+		Wake:       make(Events, 1),
+		Reload:     reload,
+		Inspector: inspectorFunc(func(context.Context) (state.EnvSnapshot, error) {
+			inspectCalls.Add(1)
+			return state.EnvSnapshot{WifiConnected: true, HotspotActive: true, BluetoothEnabled: true}, nil
+		}),
+		Hotspot: fakeHotspot{stop: func(context.Context, config.Config) error {
+			stopCalls.Add(1)
+			return nil
+		}},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, c) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	readSnap := func() state.Snapshot {
+		t.Helper()
+		var s state.Snapshot
+		b, err := os.ReadFile(filepath.Join(dir, "runtime.json"))
+		if err != nil || json.Unmarshal(b, &s) != nil {
+			t.Fatal(string(b), err)
+		}
+		return s
+	}
+
+	<-clock.waits
+	if inspectCalls.Load() != 0 {
+		t.Fatalf("expected Inspect skipped when both features disabled, got %d", inspectCalls.Load())
+	}
+	if s := readSnap(); s.Phase != state.PhasePausedDisabled || s.Inspected {
+		t.Fatalf("unexpected snapshot: %+v", s)
+	}
+
+	writeCfg(false, true)
+	reload <- true
+	tr := <-clock.waits
+	if tr.duration != 250*time.Millisecond || inspectCalls.Load() == 0 || stopCalls.Load() != 1 {
+		t.Fatalf("expected reload to enable stop_hotspot_on_wifi: wait=%s inspect=%d stop=%d", tr.duration, inspectCalls.Load(), stopCalls.Load())
+	}
+	if s := readSnap(); s.Phase != state.PhasePausedDisabled || !s.Inspected {
+		t.Fatalf("unexpected snapshot after reload: %+v", s)
+	}
+
+	writeCfg(true, false)
+	reload <- true
+	<-clock.waits
+	if s := readSnap(); s.Phase != state.PhasePausedHotspot || !s.Inspected || stopCalls.Load() != 1 {
+		t.Fatalf("expected PhasePausedHotspot without stopping hotspot: %+v stops=%d", s, stopCalls.Load())
 	}
 }

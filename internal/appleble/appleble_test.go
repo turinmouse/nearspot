@@ -58,3 +58,44 @@ func TestFrameEvaluation(t *testing.T) {
 		t.Fatal("wrong type accepted")
 	}
 }
+
+func TestBTConfigBondedAndKeyStatus(t *testing.T) {
+	raw := strings.Join([]string{
+		"[aa:bb:cc:dd:ee:01]",
+		"Name = IRK Phone",
+		"LE_KEY_PID = 9b7d390aa610103405adc857a33402ec00",
+		"[aa:bb:cc:dd:ee:02]",
+		"Name = Encrypted Phone",
+		"LE_KEY_PID = ENC:opaque",
+		"[aa:bb:cc:dd:ee:03]",
+		"Name = Classic Headset",
+		"LinkKey = 0102030405060708090a0b0c0d0e0f10",
+		"[aa:bb:cc:dd:ee:04]",
+		"Name = LE Key Only",
+		"LE_KEY_PENC = 11223344",
+		"[aa:bb:cc:dd:ee:05]",
+		"Name = Cached Inquiry",
+		"DevClass = 5a020c",
+		"LinkKey = ",
+		"LE_KEY_LENC =",
+	}, "\n")
+	ds := ParseBTConfig(strings.NewReader(raw))
+	if len(ds) != 5 {
+		t.Fatalf("got %d devices: %+v", len(ds), ds)
+	}
+	want := []struct {
+		bonded bool
+		status KeyStatus
+	}{
+		{true, KeyStatusIRK},
+		{true, KeyStatusEncrypted},
+		{true, KeyStatusUnavailable},
+		{true, KeyStatusUnavailable},
+		{false, KeyStatusUnavailable},
+	}
+	for i, w := range want {
+		if ds[i].Bonded != w.bonded || ds[i].KeyStatus() != w.status {
+			t.Fatalf("device %d (%s): got bonded=%t status=%s, want bonded=%t status=%s", i, ds[i].Name, ds[i].Bonded, ds[i].KeyStatus(), w.bonded, w.status)
+		}
+	}
+}

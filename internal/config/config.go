@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,12 +24,19 @@ type Config struct {
 	WifiDisconnectGrace, TriggerCooldown, HotspotOffCooldown, IdlePollInterval time.Duration
 	ScannerUID, HotspotCommand, DataDir, BridgePath                            string
 	MaxLogBytes                                                                int64
-	Debug                                                                      bool
+	AutoHotspot, StopHotspotOnWifi, Debug                                      bool
+}
+
+type Patch struct {
+	IRKs              *string
+	IdentityMACs      *string
+	AutoHotspot       *bool
+	StopHotspotOnWifi *bool
 }
 
 func Default() Config {
 	s := time.Second
-	return Config{RSSIThreshold: -65, ConfirmHits: 2, ScanDuration: 4 * s, BackoffSchedule: []time.Duration{5 * s, 5 * s, 10 * s, 15 * s, 30 * s, 60 * s, 120 * s, 300 * s}, WifiDisconnectGrace: 0, TriggerCooldown: 60 * s, HotspotOffCooldown: 120 * s, IdlePollInterval: 300 * s, ScannerUID: "auto", DataDir: "/data/adb/nearspot", BridgePath: "/data/adb/modules/nearspot/bridge.jar", MaxLogBytes: 524288}
+	return Config{RSSIThreshold: -65, ConfirmHits: 2, ScanDuration: 4 * s, BackoffSchedule: []time.Duration{5 * s, 5 * s, 10 * s, 15 * s, 30 * s, 60 * s, 120 * s, 300 * s}, WifiDisconnectGrace: 0, TriggerCooldown: 60 * s, HotspotOffCooldown: 120 * s, IdlePollInterval: 300 * s, ScannerUID: "auto", DataDir: "/data/adb/nearspot", BridgePath: "/data/adb/modules/nearspot/bridge.jar", MaxLogBytes: 524288, AutoHotspot: true}
 }
 func (c Config) HasTargets() bool { return len(c.IRKs)+len(c.IdentityMACs) > 0 }
 func (c Config) ValidateForRun() error {
@@ -155,6 +163,10 @@ func (c *Config) set(k, v string) error {
 		}
 	case "hotspot_command":
 		c.HotspotCommand = v
+	case "auto_hotspot":
+		c.AutoHotspot, e = strconv.ParseBool(v)
+	case "stop_hotspot_on_wifi":
+		c.StopHotspotOnWifi, e = strconv.ParseBool(v)
 	case "debug":
 		c.Debug, e = strconv.ParseBool(v)
 	default:
@@ -173,4 +185,110 @@ func (c *Config) set(k, v string) error {
 		*d.p = time.Duration(n) * time.Second
 	}
 	return e
+}
+
+func UpdateFile(path string, p Patch) (Config, error) {
+	type entry struct{ key, val string }
+	var ordered []entry
+	addStr := func(k string, v *string) error {
+		if v == nil {
+			return nil
+		}
+		if strings.ContainsAny(*v, "\r\n") {
+			return fmt.Errorf("%s: value must be single-line", k)
+		}
+		ordered = append(ordered, entry{k, *v})
+		return nil
+	}
+	if e := addStr("irks", p.IRKs); e != nil {
+		return Config{}, e
+	}
+	if e := addStr("identity_macs", p.IdentityMACs); e != nil {
+		return Config{}, e
+	}
+	if p.AutoHotspot != nil {
+		ordered = append(ordered, entry{"auto_hotspot", strconv.FormatBool(*p.AutoHotspot)})
+	}
+	if p.StopHotspotOnWifi != nil {
+		ordered = append(ordered, entry{"stop_hotspot_on_wifi", strconv.FormatBool(*p.StopHotspotOnWifi)})
+	}
+	updates := make(map[string]string, len(ordered))
+	for _, it := range ordered {
+		updates[it.key] = it.val
+	}
+	dir := filepath.Dir(path)
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return Config{}, e
+	}
+	lock, e := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return Config{}, e
+	}
+	defer lock.Close()
+	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); e != nil {
+		return Config{}, e
+	}
+	data, e := os.ReadFile(path)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return Config{}, e
+	}
+	raw := string(data)
+	var out []string
+	seen := make(map[string]bool, len(ordered))
+	if raw != "" {
+		for _, line := range strings.Split(strings.TrimSuffix(raw, "\n"), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, ";") && !strings.HasPrefix(trimmed, "#") {
+				if k, _, ok := strings.Cut(line, "="); ok {
+					key := strings.TrimSpace(k)
+					if val, patched := updates[key]; patched {
+						if !seen[key] {
+							seen[key] = true
+							out = append(out, key+"="+val)
+						}
+						continue
+					}
+				}
+			}
+			out = append(out, line)
+		}
+	}
+	for _, it := range ordered {
+		if !seen[it.key] {
+			out = append(out, it.key+"="+it.val)
+		}
+	}
+	next := "\n"
+	if len(out) > 0 {
+		next = strings.Join(out, "\n") + "\n"
+	}
+	cfg, e := Parse(strings.NewReader(next))
+	if e != nil {
+		return Config{}, e
+	}
+	tmp, e := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if e != nil {
+		return Config{}, e
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if e = tmp.Chmod(0600); e == nil {
+		_, e = tmp.WriteString(next)
+	}
+	if e == nil {
+		e = tmp.Sync()
+	}
+	if e = errors.Join(e, tmp.Close()); e != nil {
+		return Config{}, e
+	}
+	if e = os.Rename(tmpPath, path); e != nil {
+		return Config{}, e
+	}
+	cleanup = false
+	return cfg, nil
 }

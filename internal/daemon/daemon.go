@@ -21,6 +21,7 @@ type Scanner interface {
 }
 type Hotspot interface {
 	StartHotspot(context.Context, config.Config) error
+	StopHotspot(context.Context, config.Config) error
 }
 type WakeSource interface{ Events() <-chan struct{} }
 type Events chan struct{}
@@ -51,7 +52,7 @@ type Daemon struct {
 }
 
 func policy(c config.Config) state.Policy {
-	return state.Policy{ScanDuration: c.ScanDuration, BackoffSchedule: c.BackoffSchedule, WifiDisconnectGrace: c.WifiDisconnectGrace, TriggerCooldown: c.TriggerCooldown, HotspotOffCooldown: c.HotspotOffCooldown}
+	return state.Policy{ScanDuration: c.ScanDuration, BackoffSchedule: c.BackoffSchedule, WifiDisconnectGrace: c.WifiDisconnectGrace, TriggerCooldown: c.TriggerCooldown, HotspotOffCooldown: c.HotspotOffCooldown, AutoHotspot: c.AutoHotspot, StopHotspotOnWifi: c.StopHotspotOnWifi}
 }
 func (d *Daemon) load(force bool) {
 	st, e := os.Stat(d.ConfigPath)
@@ -78,12 +79,13 @@ func (d *Daemon) load(force bool) {
 	d.reloadError = e.Error()
 }
 func (d *Daemon) inspect(ctx context.Context) (state.EnvSnapshot, error) {
-	if !d.cfg.HasTargets() {
-		return state.EnvSnapshot{Now: d.Clock.Now()}, nil
+	if (!d.cfg.AutoHotspot || !d.cfg.HasTargets()) && !d.cfg.StopHotspotOnWifi {
+		return state.EnvSnapshot{Now: d.Clock.Now(), HasTargets: d.cfg.HasTargets(), Inspected: false}, nil
 	}
 	e, err := d.Inspector.Inspect(ctx)
 	e.Now = d.Clock.Now()
 	e.HasTargets = d.cfg.HasTargets()
+	e.Inspected = err == nil
 	return e, err
 }
 func persist(path string, v state.Snapshot) error {
@@ -144,6 +146,21 @@ func (d *Daemon) Run(ctx context.Context, c config.Config) error {
 			d.scan(ctx, a.ScanDuration)
 			havePrev = false
 			continue
+		}
+		if a.Kind == state.ActionStopHotspot {
+			stopErr := d.Hotspot.StopHotspot(ctx, d.cfg)
+			if ctx.Err() != nil {
+				return nil
+			}
+			a.WaitUntil = d.m.OnStopHotspotResult(d.Clock.Now(), stopErr)
+			if stopErr == nil {
+				settle = []time.Duration{250 * time.Millisecond, 750 * time.Millisecond}
+			} else {
+				settle = nil
+			}
+			if e = d.save(); e != nil {
+				return e
+			}
 		}
 		delay := d.cfg.IdlePollInterval
 		if d.m.Phase == state.PhasePausedBluetoothOff {
