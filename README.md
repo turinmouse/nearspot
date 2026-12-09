@@ -4,7 +4,14 @@ NearSpot 在已 root 的 arm64 Android 上运行。手机断开 Wi-Fi 且热点�
 
 ## 安装与配对
 
-在 KernelSU 管理器中安装构建产物 `dist/nearspot-v0.1.0.zip` 并重启。先让 Android 与自己的 iPhone 配对。进入 root shell 后执行以下命令。
+在 KernelSU 管理器中安装构建产物 `dist/nearspot-v0.1.0.zip` 并重启。先让 Android 与自己的手机完成蓝牙配对。
+
+安装完成后可在 KernelSU 管理器中打开 NearSpot 的模块 WebUI，直接从已配对蓝牙设备中选择手机，并切换两个开关：
+
+- 靠近自动开热点（`auto_hotspot`）
+- 连上 Wi-Fi 立即关热点（`stop_hotspot_on_wifi`）
+
+WebUI 通过 `nearspotd ui-state` 和 `nearspotd ui-apply` 读写配置并向守护进程发送 `SIGUSR1` 重载，不向页面暴露明文 IRK。如需在 root shell 中手动配置，可执行以下命令。
 
 ```sh
 su
@@ -35,6 +42,8 @@ vi /data/adb/nearspot/config.conf
 | --- | --- | --- |
 | irks | 空 | 16 字节大端十六进制，或带 le:、base64: 前缀 |
 | identity_macs | 空 | 配对身份 MAC 列表 |
+| auto_hotspot | true | 断开 Wi-Fi 时扫描目标 BLE 广播并自动开启热点 |
+| stop_hotspot_on_wifi | false | 检测到连入 Wi-Fi 后立即关闭当前热点 |
 | continuity_types | 空 | 允许的 TLV 类型，例如 0x10,0x0f。空值接受任意非空 Apple 载荷 |
 | rssi_threshold | -65 | 信号阈值，-100 至 -10 dBm |
 | confirm_hits | 2 | 单个窗口所需帧数，1 至 20 |
@@ -53,7 +62,7 @@ vi /data/adb/nearspot/config.conf
 
 ## 扫描调度
 
-暂停优先级依次为目标为空、热点已开启、Wi-Fi 已连接、蓝牙已关闭。网络事件唤醒检查，检测到条件变化时取消进行中的扫描。扫描窗口使用低延迟模式并在达到所需帧数后立即停止。恢复蓝牙后立即扫描。Wi-Fi 断开后从第一档重新计时。窗口未命中或发生错误时，按退避表逐档延长等待，达到末档后维持该间隔。开启热点前再次检查环境。启动失败按当前档位冷却，成功后进入触发冷却，观察到热点关闭后进入关闭冷却。
+暂停优先级依次为自动热点关闭、目标为空、热点已开启、Wi-Fi 已连接、蓝牙已关闭。开启 `stop_hotspot_on_wifi` 后，只要同时检测到 Wi-Fi 已连接且热点已开启，守护进程就会立即调用共享服务关闭热点，并在异步关闭期间按退避表限制重试频率。即使关闭 `auto_hotspot` 或尚未选择手机，该开关仍独立生效。网络事件唤醒检查，检测到条件变化时取消进行中的扫描。扫描窗口使用低延迟模式并在达到所需帧数后立即停止。恢复蓝牙后立即扫描。Wi-Fi 断开后从第一档重新计时。窗口未命中或发生错误时，按退避表逐档延长等待，达到末档后维持该间隔。开启热点前再次检查环境。启动失败按当前档位冷却，成功后进入触发冷却，观察到热点关闭后进入关闭冷却。
 
 SIGHUP 重读配置。SIGUSR1 另会重置退避并唤醒检查。每轮还会检查配置文件修改时间。解析错误保留上一份有效配置，错误写入 runtime.json。
 

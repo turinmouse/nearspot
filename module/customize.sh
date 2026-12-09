@@ -8,5 +8,9 @@ chmod 0600 "$data/config.conf"
 [ -f "$MODPATH/bridge.jar" ] || abort "Missing bridge.jar in module archive."
 chmod 0755 "$MODPATH/bin/arm64/nearspotd" "$MODPATH"/*.sh
 chmod 0644 "$MODPATH/bridge.jar"
-ui_print "Pair your iPhone, reboot, then run the module action to discover its IRK."
-ui_print "Edit $data/config.conf and run the action again to reload."
+if [ -d "$MODPATH/webroot" ]; then
+    find "$MODPATH/webroot" -type d -exec chmod 0755 {} +
+    find "$MODPATH/webroot" -type f -exec chmod 0644 {} +
+fi
+ui_print "Pair your phone, reboot, then open NearSpot's WebUI in KernelSU Manager."
+ui_print "Or edit $data/config.conf and run the module action to reload."
