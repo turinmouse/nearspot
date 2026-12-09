@@ -170,10 +170,10 @@ func TestUIStateSortingSelectionAndNoIRKLeak(t *testing.T) {
 			wantIRKs:     1,
 		},
 		{
-			name:         "encrypted_mac_only",
-			cfg:          "identity_macs=AA:BB:CC:DD:EE:02\n",
-			wantSelected: "AA:BB:CC:DD:EE:02",
-			wantMACs:     1,
+			name:       "encrypted_mac_only",
+			cfg:        "identity_macs=AA:BB:CC:DD:EE:02\n",
+			wantCustom: true,
+			wantMACs:   1,
 		},
 		{
 			name:       "encrypted_mac_plus_extra_irk",
@@ -207,10 +207,6 @@ func TestUIStateSortingSelectionAndNoIRKLeak(t *testing.T) {
 	wantOrder := []string{
 		"AA:BB:CC:DD:EE:00",
 		"AA:BB:CC:DD:EE:01",
-		"AA:BB:CC:DD:EE:02",
-		"AA:BB:CC:DD:EE:04",
-		"AA:BB:CC:DD:EE:03",
-		"AA:BB:CC:DD:EE:05",
 	}
 
 	for _, tc := range cases {
@@ -234,8 +230,8 @@ func TestUIStateSortingSelectionAndNoIRKLeak(t *testing.T) {
 				t.Fatalf("got %d devices: %+v", len(st.Devices), st.Devices)
 			}
 			for i, addr := range wantOrder {
-				if st.Devices[i].Address != addr {
-					t.Fatalf("order[%d] got %s want %s (all: %+v)", i, st.Devices[i].Address, addr, st.Devices)
+				if st.Devices[i].Address != addr || st.Devices[i].KeyStatus != appleble.KeyStatusIRK || !st.Devices[i].Bonded {
+					t.Fatalf("order[%d] got %+v want addr=%s irk bonded (all: %+v)", i, st.Devices[i], addr, st.Devices)
 				}
 			}
 		})
@@ -280,13 +276,21 @@ func TestUIApplyLifecycleAndValidation(t *testing.T) {
 		t.Fatalf("toggle altered targets: %+v vs %+v", diskAfterToggle, disk)
 	}
 
-	raw, err = runCLI(t, "ui-apply", "-config", cfgPath, "-bt-config", btPath, "-select-device", "AA:BB:CC:DD:EE:02")
+	beforeReject, err := os.ReadFile(cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	st = decodeUIState(t, raw)
-	if st.Config.SelectedAddress != "AA:BB:CC:DD:EE:02" || st.Config.IRKCount != 0 || st.Config.IdentityMACCount != 1 {
-		t.Fatalf("unexpected state after encrypted select: %+v", st.Config)
+	for _, mac := range []string{"AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:04", "AA:BB:CC:DD:EE:05"} {
+		if _, err := runCLI(t, "ui-apply", "-config", cfgPath, "-bt-config", btPath, "-select-device", mac); err == nil || !strings.Contains(err.Error(), "no readable IRK") {
+			t.Fatalf("expected no readable IRK error for %s, got: %v", mac, err)
+		}
+		afterReject, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(beforeReject, afterReject) {
+			t.Fatalf("config modified after rejecting %s", mac)
+		}
 	}
 
 	raw, err = runCLI(t, "ui-apply", "-config", cfgPath, "-bt-config", btPath, "-clear-device")

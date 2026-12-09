@@ -6,12 +6,12 @@ NearSpot 在已 root 的 arm64 Android 上运行。手机断开 Wi-Fi 且热点�
 
 在 KernelSU 管理器中安装构建产物 `dist/nearspot-v0.1.0.zip` 并重启。先让 Android 与自己的手机完成蓝牙配对。
 
-安装完成后可在 KernelSU 管理器中打开 NearSpot 的模块 WebUI，直接从已配对蓝牙设备中选择手机，并切换两个开关：
+安装完成后可在 KernelSU 管理器中打开 NearSpot 的模块 WebUI，从包含可用 IRK 的已配对蓝牙设备中选择目标设备，并切换两项自动化策略：
 
-- 靠近自动开热点（`auto_hotspot`）
-- 连上 Wi-Fi 立即关热点（`stop_hotspot_on_wifi`）
+- 近距自动启用热点（`auto_hotspot`）
+- 接入 Wi-Fi 自动关闭热点（`stop_hotspot_on_wifi`）
 
-WebUI 通过 `nearspotd ui-state` 和 `nearspotd ui-apply` 读写配置并向守护进程发送 `SIGUSR1` 重载，不向页面暴露明文 IRK。如需在 root shell 中手动配置，可执行以下命令。
+WebUI 通过 `nearspotd ui-state` 和 `nearspotd ui-apply` 读写配置并向守护进程发送 `SIGUSR1` 重载，仅展示已解析 IRK 的已配对设备且不向页面暴露明文 IRK。如需查看全部蓝牙记录（包括加密或无 IRK 条目）或在 root shell 中手动配置，可执行以下命令。
 
 ```sh
 su

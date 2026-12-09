@@ -279,6 +279,14 @@ button:focus-visible,
   letter-spacing: 0.01em;
 }
 
+.section-caption {
+  margin: -2px 0 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
 .count-badge {
   display: inline-flex;
   align-items: center;
@@ -672,12 +680,6 @@ button:focus-visible,
   color: var(--info-text);
 }
 
-.notice-warn {
-  background: var(--warn-bg);
-  border-color: var(--warn-border);
-  color: var(--warn-text);
-}
-
 .notice-icon {
   flex-shrink: 0;
   margin-top: 2px;
@@ -835,32 +837,6 @@ button:focus-visible,
   color: var(--text-muted);
 }
 
-.badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.2;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  white-space: nowrap;
-}
-
-.badge-good {
-  background: var(--good-bg);
-  color: var(--good-text);
-}
-
-.badge-warn {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-
-.badge-neutral {
-  background: var(--neutral-bg);
-  color: var(--neutral-text);
-}
-
 .empty-card {
   padding: 24px 18px;
   display: flex;
@@ -902,45 +878,6 @@ button:focus-visible,
   overflow-wrap: anywhere;
   user-select: text;
   opacity: 0.92;
-}
-
-.unbonded-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.disclosure-btn {
-  width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 12px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.disclosure-btn:hover {
-  background: var(--surface);
-  color: var(--text);
-}
-
-.disclosure-chevron {
-  flex-shrink: 0;
-  transition: transform 180ms ease;
-}
-
-.disclosure-btn[aria-expanded="true"] .disclosure-chevron {
-  transform: rotate(180deg);
 }
 
 .skeleton-row {

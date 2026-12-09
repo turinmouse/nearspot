@@ -16,7 +16,7 @@
         <h1 class="brand-title">NearSpot</h1>
         <span id="version-pill" class="version-pill" hidden></span>
       </div>
-      <button id="refresh-btn" class="icon-btn" type="button" aria-label="刷新状态" title="刷新状态">
+      <button id="refresh-btn" class="icon-btn" type="button" aria-label="刷新" title="刷新">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
           <polyline points="21 3 21 9 15 9"/>
@@ -31,8 +31,8 @@
         <circle cx="12" cy="7" r="0.75" fill="currentColor" stroke="none"/>
       </svg>
       <div class="notice-body">
-        <p class="notice-title">请在 KernelSU 管理器中打开</p>
-        <p class="notice-text">当前环境未检测到 KernelSU WebUI 接口，交互控件已禁用。请从 KernelSU、APatch 或兼容管理器的模块 WebUI 入口访问此页面。</p>
+        <p class="notice-title">需要 KernelSU WebUI 环境</p>
+        <p class="notice-text">未检测到 KernelSU WebUI 桥接接口，当前以只读模式展示。请在 KernelSU、APatch 或兼容管理器的模块页面中打开。</p>
       </div>
     </section>
 
@@ -40,7 +40,7 @@
       <div class="card status-card">
         <div class="status-head">
           <span id="status-dot" class="status-dot" data-tone="neutral" aria-hidden="true"></span>
-          <p id="status-phase" class="status-phase" aria-live="polite">正在读取状态…</p>
+          <p id="status-phase" class="status-phase" aria-live="polite">读取状态中…</p>
         </div>
 
         <div class="env-grid">
@@ -51,7 +51,7 @@
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
                 <circle cx="12" cy="19.5" r="0.9" fill="currentColor" stroke="none"/>
               </svg>
-              <span class="env-label">Wi-Fi</span>
+              <span class="env-label">Wi&#8209;Fi</span>
             </div>
             <span id="chip-wifi-value" class="env-value">未检测</span>
           </div>
@@ -92,20 +92,20 @@
         </div>
 
         <div id="load-retry-wrap" class="retry-wrap" hidden>
-          <button id="retry-btn" class="secondary-btn" type="button">重新读取</button>
+          <button id="retry-btn" class="secondary-btn" type="button">重试</button>
         </div>
       </div>
     </section>
 
     <section class="section" aria-labelledby="heading-switches">
       <div class="section-header">
-        <h2 id="heading-switches" class="section-title">功能开关</h2>
+        <h2 id="heading-switches" class="section-title">自动化策略</h2>
       </div>
       <div class="card switches-card">
         <label class="switch-row" for="switch-auto-hotspot">
           <span class="switch-copy">
-            <span class="switch-title">靠近自动开热点</span>
-            <span class="switch-desc">断开 Wi-Fi 时扫描已选手机蓝牙广播，靠近后自动开启热点。</span>
+            <span class="switch-title">近距自动启用热点</span>
+            <span class="switch-desc">Wi&#8209;Fi 断开时扫描目标设备的 BLE 广播，信号达标后自动开启热点。</span>
           </span>
           <span class="switch-control">
             <input id="switch-auto-hotspot" class="switch-input" type="checkbox" role="switch" disabled>
@@ -121,15 +121,15 @@
             <line x1="12" y1="9" x2="12" y2="13"/>
             <circle cx="12" cy="17" r="0.75" fill="currentColor" stroke="none"/>
           </svg>
-          <span>尚未选择手机，当前不会触发扫描。</span>
+          <span>未选择目标设备，当前不会执行 BLE 扫描。</span>
         </div>
 
         <div class="divider" role="presentation"></div>
 
         <label class="switch-row" for="switch-stop-wifi">
           <span class="switch-copy">
-            <span class="switch-title">连上 Wi&#8209;Fi 立即关热点</span>
-            <span class="switch-desc">检测到设备连入 Wi&#8209;Fi 后立即关闭当前 Wi&#8209;Fi 热点。</span>
+            <span class="switch-title">接入 Wi&#8209;Fi 自动关闭热点</span>
+            <span class="switch-desc">检测到本机连入 Wi&#8209;Fi 网络后，立即停用当前 Wi&#8209;Fi 热点。</span>
           </span>
           <span class="switch-control">
             <input id="switch-stop-wifi" class="switch-input" type="checkbox" role="switch" disabled>
@@ -144,11 +144,13 @@
     <section class="section" aria-labelledby="heading-devices">
       <div class="section-header">
         <div class="section-title-group">
-          <h2 id="heading-devices" class="section-title">已配对蓝牙设备</h2>
+          <h2 id="heading-devices" class="section-title">目标设备</h2>
           <span id="bonded-count" class="count-badge" hidden>0</span>
         </div>
-        <button id="clear-device-btn" class="ghost-btn" type="button" hidden>清除选择</button>
+        <button id="clear-device-btn" class="ghost-btn" type="button" hidden>清除目标</button>
       </div>
+
+      <p id="devices-caption" class="section-caption" hidden>仅显示已解析 IRK 的已配对蓝牙设备</p>
 
       <div id="custom-target-notice" class="notice-card notice-info" hidden>
         <svg class="notice-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -157,19 +159,8 @@
           <circle cx="12" cy="7" r="0.75" fill="currentColor" stroke="none"/>
         </svg>
         <div class="notice-body">
-          <p class="notice-text">当前配置文件包含未匹配的手动或多项目标，点选下方设备将替换为该手机。</p>
+          <p class="notice-text">当前配置包含手动或多项目标，选择下方设备将覆盖现有目标配置。</p>
           <p id="custom-target-counts" class="notice-meta"></p>
-        </div>
-      </div>
-
-      <div id="missing-selected-notice" class="notice-card notice-warn" hidden>
-        <svg class="notice-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-          <line x1="12" y1="9" x2="12" y2="13"/>
-          <circle cx="12" cy="17" r="0.75" fill="currentColor" stroke="none"/>
-        </svg>
-        <div class="notice-body">
-          <p id="missing-selected-text" class="notice-text"></p>
         </div>
       </div>
 
@@ -179,7 +170,7 @@
           <line x1="12" y1="9" x2="12" y2="13"/>
           <circle cx="12" cy="17" r="0.75" fill="currentColor" stroke="none"/>
         </svg>
-        <p class="empty-title">无法读取蓝牙配对记录</p>
+        <p class="empty-title">蓝牙配置读取失败</p>
         <p id="bt-error-text" class="empty-detail"></p>
       </div>
 
@@ -207,17 +198,7 @@
           <svg class="empty-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="6.5 6.5 17.5 17.5 12 22 12 2 17.5 6.5 6.5 17.5"/>
           </svg>
-          <p id="bonded-empty-text" class="empty-text">未发现已配对的蓝牙设备。请先在系统蓝牙设置中与手机完成配对，再点击右上角刷新。</p>
-        </div>
-
-        <div id="unbonded-section" class="unbonded-section" hidden>
-          <button id="unbonded-toggle" class="disclosure-btn" type="button" aria-expanded="false" aria-controls="unbonded-list">
-            <span id="unbonded-toggle-label">显示未配对缓存设备 (0)</span>
-            <svg class="disclosure-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
-          </button>
-          <div id="unbonded-list" class="device-list unbonded-list" hidden></div>
+          <p id="bonded-empty-text" class="empty-text">未检测到包含可用 IRK 的已配对设备。请先在系统蓝牙中完成配对，或确认系统未加密蓝牙密钥存储后刷新重试。</p>
         </div>
       </div>
     </section>

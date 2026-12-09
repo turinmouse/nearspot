@@ -95,16 +95,6 @@ func formatTime(t time.Time) string {
 	}
 	return t.Format(time.RFC3339)
 }
-func keyRank(s appleble.KeyStatus) int {
-	switch s {
-	case appleble.KeyStatusIRK:
-		return 0
-	case appleble.KeyStatusEncrypted:
-		return 1
-	default:
-		return 2
-	}
-}
 func accountsForAllTargets(c config.Config, d appleble.BondedDevice, addr [6]byte) bool {
 	if !c.HasTargets() {
 		return false
@@ -178,8 +168,11 @@ func buildUIState(configPath string, btPaths []string) (uiState, error) {
 	var matched []matchedDevice
 	devices := make([]uiDevice, 0, len(ds))
 	for _, d := range ds {
+		if !d.HasIRK {
+			continue
+		}
 		addr, parseErr := appleble.ParseMAC(d.Address)
-		isMatch := (d.HasIRK && slices.Contains(c.IRKs, d.IRK)) || (parseErr == nil && slices.Contains(c.IdentityMACs, addr))
+		isMatch := slices.Contains(c.IRKs, d.IRK) || (parseErr == nil && slices.Contains(c.IdentityMACs, addr))
 		if isMatch {
 			matched = append(matched, matchedDevice{d, addr})
 		}
@@ -197,15 +190,6 @@ func buildUIState(configPath string, btPaths []string) (uiState, error) {
 		out.Config.CustomTarget = true
 	}
 	slices.SortFunc(devices, func(a, b uiDevice) int {
-		if a.Bonded != b.Bonded {
-			if a.Bonded {
-				return -1
-			}
-			return 1
-		}
-		if r := cmp.Compare(keyRank(a.KeyStatus), keyRank(b.KeyStatus)); r != 0 {
-			return r
-		}
 		if (a.Name != "") != (b.Name != "") {
 			if a.Name != "" {
 				return -1
@@ -313,10 +297,10 @@ func run(args []string, out, errOut io.Writer) error {
 				return fmt.Errorf("device %s not found", want)
 			}
 			d := ds[idx]
-			irks := ""
-			if d.HasIRK {
-				irks = fmt.Sprintf("%x", d.IRK)
+			if !d.HasIRK {
+				return fmt.Errorf("device %s has no readable IRK", want)
 			}
+			irks := fmt.Sprintf("%x", d.IRK)
 			macs := d.Address
 			patch.IRKs = &irks
 			patch.IdentityMACs = &macs

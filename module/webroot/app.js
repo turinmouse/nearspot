@@ -10,20 +10,14 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const PHASE_META = {
-    scanning: { tone: "active", label: "正在扫描" },
-    cooldown: { tone: "info", label: "冷却等待中" },
-    init: { tone: "info", label: "初始化中" },
-    paused_wifi: { tone: "neutral", label: "已暂停 · Wi-Fi 已连接" },
-    paused_hotspot: { tone: "neutral", label: "已暂停 · 热点已开启" },
-    paused_disabled: { tone: "neutral", label: "已暂停 · 自动热点已关闭" },
-    paused_no_target: { tone: "warn", label: "已暂停 · 未选择手机" },
-    paused_bluetooth_off: { tone: "warn", label: "已暂停 · 蓝牙已关闭" },
-  };
-
-  const KEY_STATUS_META = {
-    irk: { label: "IRK 可用", className: "badge-good" },
-    encrypted: { label: "密钥已加密 · 仅 MAC", className: "badge-warn" },
-    unavailable: { label: "无 IRK · 仅 MAC", className: "badge-neutral" },
+    scanning: { tone: "active", label: "正在扫描 BLE" },
+    cooldown: { tone: "info", label: "冷却等待" },
+    init: { tone: "info", label: "正在初始化" },
+    paused_wifi: { tone: "neutral", label: "待机 · Wi\u2011Fi 已连接" },
+    paused_hotspot: { tone: "neutral", label: "待机 · 热点运行中" },
+    paused_disabled: { tone: "neutral", label: "待机 · 自动热点已停用" },
+    paused_no_target: { tone: "warn", label: "待机 · 未指定目标设备" },
+    paused_bluetooth_off: { tone: "warn", label: "待机 · 蓝牙未开启" },
   };
 
   const dom = {
@@ -48,10 +42,9 @@
     noTargetHint: document.getElementById("no-target-hint"),
     bondedCount: document.getElementById("bonded-count"),
     clearDeviceBtn: document.getElementById("clear-device-btn"),
+    devicesCaption: document.getElementById("devices-caption"),
     customTargetNotice: document.getElementById("custom-target-notice"),
     customTargetCounts: document.getElementById("custom-target-counts"),
-    missingSelectedNotice: document.getElementById("missing-selected-notice"),
-    missingSelectedText: document.getElementById("missing-selected-text"),
     btErrorCard: document.getElementById("bt-error-card"),
     btErrorText: document.getElementById("bt-error-text"),
     deviceSkeleton: document.getElementById("device-skeleton"),
@@ -59,10 +52,6 @@
     bondedList: document.getElementById("bonded-list"),
     bondedEmpty: document.getElementById("bonded-empty"),
     bondedEmptyText: document.getElementById("bonded-empty-text"),
-    unbondedSection: document.getElementById("unbonded-section"),
-    unbondedToggle: document.getElementById("unbonded-toggle"),
-    unbondedToggleLabel: document.getElementById("unbonded-toggle-label"),
-    unbondedList: document.getElementById("unbonded-list"),
     toast: document.getElementById("toast"),
   };
 
@@ -81,8 +70,6 @@
   let binPath = DEFAULT_BIN;
   let serverState = null;
   let loadError = "";
-  let unbondedExpanded = false;
-  let unbondedTouched = false;
 
   const pending = {
     autoHotspot: { value: null, seq: 0 },
@@ -187,13 +174,10 @@
   }
 
   function normalizeDevice(raw) {
-    const keyStatus = asString(raw?.key_status);
     return {
       address: asString(raw?.address).trim(),
       name: asString(raw?.name).trim(),
-      keyStatus: Object.prototype.hasOwnProperty.call(KEY_STATUS_META, keyStatus)
-        ? keyStatus
-        : "unavailable",
+      keyStatus: asString(raw?.key_status).trim(),
       bonded: Boolean(raw?.bonded),
       selected: Boolean(raw?.selected),
     };
@@ -363,7 +347,7 @@
   function resolvePhasePresentation(state) {
     const rt = state.runtime;
     if (!rt.running) {
-      return { tone: "danger", label: "守护进程未运行" };
+      return { tone: "danger", label: "服务未运行" };
     }
     const base = Object.prototype.hasOwnProperty.call(PHASE_META, rt.phase)
       ? PHASE_META[rt.phase]
@@ -381,7 +365,7 @@
     if (!hasBridge) {
       dom.versionPill.hidden = true;
       dom.statusDot.dataset.tone = "neutral";
-      dom.statusPhase.textContent = "等待 KernelSU 环境";
+      dom.statusPhase.textContent = "未连接 KernelSU WebUI";
       setChip(dom.chipWifi, dom.chipWifiValue, "unknown", "未检测");
       setChip(dom.chipHotspot, dom.chipHotspotValue, "unknown", "未检测");
       setChip(dom.chipBt, dom.chipBtValue, "unknown", "未检测");
@@ -411,7 +395,7 @@
         dom.retryBtn.disabled = isRefreshing;
       } else {
         dom.statusDot.dataset.tone = "neutral";
-        dom.statusPhase.textContent = "正在读取状态…";
+        dom.statusPhase.textContent = "读取状态中…";
         dom.statusError.hidden = true;
         dom.loadRetryWrap.hidden = true;
       }
@@ -443,7 +427,7 @@
         dom.chipHotspot,
         dom.chipHotspotValue,
         rt.hotspotActive ? "on" : "off",
-        rt.hotspotActive ? "已开启" : "已关闭"
+        rt.hotspotActive ? "运行中" : "已关闭"
       );
       const btState = rt.bluetoothEnabled
         ? "on"
@@ -465,16 +449,16 @@
     const metaItems = [];
     if (rt.lastSeenTarget) {
       if (rt.lastSeenRssi !== 0) {
-        metaItems.push(`最近发现目标 ${rt.lastSeenRssi} dBm`);
+        metaItems.push(`最近信号 ${rt.lastSeenRssi} dBm`);
       } else {
-        metaItems.push("最近已发现目标");
+        metaItems.push("最近命中目标");
       }
     }
     if (rt.lastTriggerAt) {
-      metaItems.push(`上次开热点 ${formatTimestamp(rt.lastTriggerAt)}`);
+      metaItems.push(`最近启用 ${formatTimestamp(rt.lastTriggerAt)}`);
     }
     if (rt.lastStopHotspotAt) {
-      metaItems.push(`上次关热点 ${formatTimestamp(rt.lastStopHotspotAt)}`);
+      metaItems.push(`最近停用 ${formatTimestamp(rt.lastStopHotspotAt)}`);
     }
 
     dom.statusMeta.replaceChildren();
@@ -491,10 +475,10 @@
 
     const errors = [];
     if (serverState.config.configError) {
-      errors.push(`配置错误：${serverState.config.configError}`);
+      errors.push(`配置异常：${serverState.config.configError}`);
     }
     if (rt.lastError) {
-      errors.push(`运行错误：${rt.lastError}`);
+      errors.push(`运行异常：${rt.lastError}`);
     }
     dom.statusErrorLines.replaceChildren();
     if (errors.length > 0) {
@@ -593,19 +577,6 @@
     macEl.textContent = device.address || "未知地址";
     meta.appendChild(macEl);
 
-    const keyMeta = KEY_STATUS_META[device.keyStatus] || KEY_STATUS_META.unavailable;
-    const keyBadge = document.createElement("span");
-    keyBadge.className = `badge ${keyMeta.className}`;
-    keyBadge.textContent = keyMeta.label;
-    meta.appendChild(keyBadge);
-
-    if (!device.bonded) {
-      const cacheBadge = document.createElement("span");
-      cacheBadge.className = "badge badge-neutral";
-      cacheBadge.textContent = "未配对缓存";
-      meta.appendChild(cacheBadge);
-    }
-
     body.appendChild(meta);
     btn.appendChild(body);
 
@@ -617,23 +588,22 @@
     if (!hasBridge) {
       dom.bondedCount.hidden = true;
       dom.clearDeviceBtn.hidden = true;
+      dom.devicesCaption.hidden = true;
       dom.customTargetNotice.hidden = true;
-      dom.missingSelectedNotice.hidden = true;
       dom.btErrorCard.hidden = true;
       dom.deviceSkeleton.hidden = true;
       dom.deviceRadiogroup.hidden = false;
       dom.bondedList.replaceChildren();
-      dom.bondedEmptyText.textContent = "在 KernelSU WebUI 中打开后可查看并选择已配对设备。";
+      dom.bondedEmptyText.textContent = "在管理器 WebUI 中打开后将加载包含可用 IRK 的蓝牙配对设备。";
       dom.bondedEmpty.hidden = false;
-      dom.unbondedSection.hidden = true;
       return;
     }
 
     if (!serverState) {
       dom.bondedCount.hidden = true;
       dom.clearDeviceBtn.hidden = true;
+      dom.devicesCaption.hidden = true;
       dom.customTargetNotice.hidden = true;
-      dom.missingSelectedNotice.hidden = true;
       dom.btErrorCard.hidden = true;
       dom.deviceRadiogroup.hidden = true;
       dom.deviceSkeleton.hidden = Boolean(loadError);
@@ -647,7 +617,7 @@
     const isClearing = pending.device.op?.type === "clear";
     dom.clearDeviceBtn.hidden = !configured;
     dom.clearDeviceBtn.disabled = isClearing;
-    dom.clearDeviceBtn.textContent = isClearing ? "正在清除…" : "清除选择";
+    dom.clearDeviceBtn.textContent = isClearing ? "清除中…" : "清除目标";
 
     if (cfg.customTarget) {
       dom.customTargetCounts.textContent = `IRK ${cfg.irkCount} · MAC ${cfg.identityMacCount}`;
@@ -658,13 +628,14 @@
 
     if (serverState.btConfigError) {
       dom.bondedCount.hidden = true;
-      dom.missingSelectedNotice.hidden = true;
+      dom.devicesCaption.hidden = true;
       dom.btErrorText.textContent = serverState.btConfigError;
       dom.btErrorCard.hidden = false;
       dom.deviceRadiogroup.hidden = true;
       return;
     }
 
+    dom.devicesCaption.hidden = false;
     dom.btErrorCard.hidden = true;
     dom.deviceRadiogroup.hidden = false;
 
@@ -675,61 +646,15 @@
       (typeof activeEl.matches !== "function" || activeEl.matches(":focus-visible"));
     const focusedMac = restoreFocus ? activeEl.dataset.mac || "" : "";
 
-    const bonded = [];
-    const unbonded = [];
-    let hasMatchedSelected = false;
-    let hasSelectedUnbonded = false;
+    const devices = serverState.devices.filter((device) => device.keyStatus === "irk");
 
-    for (const device of serverState.devices) {
-      if (device.selected && !cfg.customTarget) {
-        hasMatchedSelected = true;
-        if (!device.bonded) {
-          hasSelectedUnbonded = true;
-        }
-      }
-      if (device.bonded) {
-        bonded.push(device);
-      } else {
-        unbonded.push(device);
-      }
-    }
-
-    dom.bondedCount.textContent = String(bonded.length);
+    dom.bondedCount.textContent = String(devices.length);
     dom.bondedCount.hidden = false;
 
-    if (cfg.selectedAddress && !cfg.customTarget && !hasMatchedSelected) {
-      dom.missingSelectedText.textContent = `当前已选设备 ${cfg.selectedAddress} 未出现在蓝牙列表中，可能已在系统设置中取消配对。`;
-      dom.missingSelectedNotice.hidden = false;
-    } else {
-      dom.missingSelectedNotice.hidden = true;
-    }
-
-    dom.bondedList.replaceChildren(...bonded.map(buildDeviceButton));
+    dom.bondedList.replaceChildren(...devices.map(buildDeviceButton));
     dom.bondedEmptyText.textContent =
-      "未发现已配对的蓝牙设备。请先在系统蓝牙设置中与手机完成配对，再点击右上角刷新。";
-    dom.bondedEmpty.hidden = bonded.length > 0;
-
-    if (unbonded.length > 0) {
-      if (hasSelectedUnbonded && !unbondedTouched) {
-        unbondedExpanded = true;
-      }
-      dom.unbondedSection.hidden = false;
-      dom.unbondedToggle.setAttribute("aria-expanded", unbondedExpanded ? "true" : "false");
-      const baseLabel = unbondedExpanded
-        ? `隐藏未配对缓存设备 (${unbonded.length})`
-        : `显示未配对缓存设备 (${unbonded.length})`;
-      dom.unbondedToggleLabel.textContent =
-        hasSelectedUnbonded && !unbondedExpanded ? `${baseLabel} · 含当前已选` : baseLabel;
-      dom.unbondedList.hidden = !unbondedExpanded;
-      if (unbondedExpanded) {
-        dom.unbondedList.replaceChildren(...unbonded.map(buildDeviceButton));
-      } else {
-        dom.unbondedList.replaceChildren();
-      }
-    } else {
-      dom.unbondedSection.hidden = true;
-      dom.unbondedList.replaceChildren();
-    }
+      "未检测到包含可用 IRK 的已配对设备。请先在系统蓝牙中完成配对，或确认系统未加密蓝牙密钥存储后刷新重试。";
+    dom.bondedEmpty.hidden = devices.length > 0;
 
     if (focusedMac) {
       const candidates = dom.deviceRadiogroup.querySelectorAll(".device-row");
@@ -793,7 +718,7 @@
       }
       const message = err instanceof Error ? err.message : String(err);
       if (!serverState) {
-        loadError = message || "读取状态失败";
+        loadError = message || "状态读取失败";
       } else if (!silent) {
         showToast(`刷新失败：${message}`, "error");
       }
@@ -823,15 +748,15 @@
         onSettle(seq, true);
         if (nextState.reloaded) {
           needsFollowUpRefresh = true;
-          showToast("已保存并通知守护进程");
+          showToast("配置已更新并重载服务");
         } else {
-          showToast("已保存配置");
+          showToast("配置已保存");
         }
       } catch (err) {
         mutationEpoch += 1;
         onSettle(seq, false);
         const message = err instanceof Error ? err.message : String(err);
-        showToast(`保存失败：${message}`, "error");
+        showToast(`更新失败：${message}`, "error");
       } finally {
         inFlightMutations -= 1;
         render();
@@ -939,12 +864,6 @@
     dom.switchAutoHotspot.addEventListener("change", handleAutoHotspotChange);
     dom.switchStopWifi.addEventListener("change", handleStopWifiChange);
     dom.clearDeviceBtn.addEventListener("click", handleClearDevice);
-
-    dom.unbondedToggle.addEventListener("click", () => {
-      unbondedTouched = true;
-      unbondedExpanded = !unbondedExpanded;
-      renderDevices();
-    });
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && inFlightMutations === 0) {
